@@ -18,6 +18,18 @@ interface PrintWindowsBody {
 }
 
 export async function GET() {
+  if (process.platform !== "win32") {
+    return NextResponse.json(
+      {
+        cloudHosted: true,
+        printers: [],
+        error:
+          "Server is running on Linux/cloud (e.g. Vercel). Start the local Windows Print Bridge on your POS PC at http://127.0.0.1:4899.",
+      },
+      { status: 400 }
+    );
+  }
+
   try {
     const printers = await listWindowsPrinters();
     return NextResponse.json({ printers });
@@ -29,6 +41,17 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (process.platform !== "win32") {
+    return NextResponse.json(
+      {
+        cloudHosted: true,
+        error:
+          "Server is running on Linux/cloud (e.g. Vercel). Set Bridge URL to http://127.0.0.1:4899 and run the Windows Print Bridge on your POS PC.",
+      },
+      { status: 400 }
+    );
+  }
+
   try {
     const body = (await request.json()) as PrintWindowsBody;
     const printerName = body.printerName?.trim();

@@ -235,11 +235,27 @@ export default function PrinterConfigPanel() {
 
               {config.transport === "windows" && (
                 <div className="space-y-3 pt-1">
-                  <p className="text-xs text-zinc-600">
-                    Prints RAW ESC/POS / StarLine bytes straight through the
-                    Windows Print Spooler (<code>winspool.drv</code>). Works
-                    side-by-side with QZ Tray with zero USB driver changes.
-                  </p>
+                  <div className="rounded-lg border border-blue-200 bg-blue-50/80 p-3 text-xs text-blue-950">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold">
+                          Hosted on Vercel / Cloud?
+                        </span>{" "}
+                        Download and double-click{" "}
+                        <code>pos-print-bridge.bat</code> on the Windows POS PC
+                        (uses built-in Windows PowerShell—no Node.js, Java, or
+                        QZ Tray needed), then click{" "}
+                        <strong>Refresh Printers</strong>.
+                      </div>
+                      <a
+                        href="/api/windows-bridge-script"
+                        download="pos-print-bridge.bat"
+                        className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                      >
+                        Download Bridge (.bat)
+                      </a>
+                    </div>
+                  </div>
 
                   <div className="flex flex-wrap items-end gap-2">
                     <label className="min-w-[220px] flex-1 text-xs">

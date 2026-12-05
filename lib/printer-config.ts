@@ -130,21 +130,39 @@ export const DEFAULT_STATION_CONFIG: StationPrinterConfig = {
   pairedUsb: null,
 };
 
+export const DEFAULT_BRIDGE_URL = "http://127.0.0.1:4899";
+
+export function isCloudOrigin(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname;
+  return host !== "localhost" && host !== "127.0.0.1";
+}
+
 export function loadStationPrinterConfig(): StationPrinterConfig {
   if (typeof window === "undefined") return DEFAULT_STATION_CONFIG;
+  const fallbackBridge = isCloudOrigin() ? DEFAULT_BRIDGE_URL : "";
   const raw = localStorage.getItem(PRINTER_CONFIG_STORAGE_KEY);
-  if (!raw) return DEFAULT_STATION_CONFIG;
+  if (!raw) {
+    return {
+      ...DEFAULT_STATION_CONFIG,
+      windowsBridgeUrl: fallbackBridge,
+    };
+  }
   try {
     const parsed = JSON.parse(raw) as Partial<StationPrinterConfig>;
     return {
       ...DEFAULT_STATION_CONFIG,
       ...parsed,
+      windowsBridgeUrl: parsed.windowsBridgeUrl?.trim() || fallbackBridge,
       baudRate: Number(parsed.baudRate) || DEFAULT_STATION_CONFIG.baudRate,
       lanPort: Number(parsed.lanPort) || DEFAULT_STATION_CONFIG.lanPort,
       columns: Number(parsed.columns) || DEFAULT_STATION_CONFIG.columns,
     };
   } catch {
-    return DEFAULT_STATION_CONFIG;
+    return {
+      ...DEFAULT_STATION_CONFIG,
+      windowsBridgeUrl: fallbackBridge,
+    };
   }
 }
 

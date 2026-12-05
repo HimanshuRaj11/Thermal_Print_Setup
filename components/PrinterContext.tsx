@@ -62,7 +62,7 @@ interface PrinterContextValue {
   clearNotice: () => void;
   updateConfig: (patch: Partial<StationPrinterConfig>) => void;
   applyPreset: (presetId: Exclude<PrinterPresetId, "custom">) => void;
-  refreshWindowsPrinters: () => Promise<void>;
+  refreshWindowsPrinters: (silent?: boolean) => Promise<void>;
   connectPrinter: () => Promise<void>;
   reconnectPrinter: () => Promise<boolean>;
   forgetPairing: () => void;
@@ -246,10 +246,12 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
       return printer;
     }, [persistConfig]);
 
-  const refreshWindowsPrinters = useCallback(async () => {
+  const refreshWindowsPrinters = useCallback(async (silent = false) => {
     setLoadingPrinters(true);
     try {
-      const baseUrl = configRef.current.windowsBridgeUrl.trim().replace(/\/+$/, "");
+      const baseUrl = configRef.current.windowsBridgeUrl
+        .trim()
+        .replace(/\/+$/, "");
       const endpoint = baseUrl ? `${baseUrl}/printers` : "/api/print-windows";
       const response = await fetch(endpoint);
       const data = (await response.json()) as {
@@ -262,11 +264,21 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
       setWindowsPrinters(Array.isArray(data.printers) ? data.printers : []);
     } catch (err) {
       setWindowsPrinters([]);
-      setNotice({
-        type: "error",
-        message:
-          err instanceof Error ? err.message : "Failed to load Windows printers.",
-      });
+      if (!silent) {
+        const baseUrl = configRef.current.windowsBridgeUrl.trim();
+        const isFetchError =
+          err instanceof TypeError ||
+          (err instanceof Error && /failed to fetch/i.test(err.message));
+        setNotice({
+          type: "error",
+          message:
+            isFetchError && baseUrl
+              ? `Cannot reach Windows Print Bridge at ${baseUrl}. Download and double-click pos-print-bridge.bat on this Windows PC, then click Refresh Printers.`
+              : err instanceof Error
+                ? err.message
+                : "Failed to load Windows printers.",
+        });
+      }
     } finally {
       setLoadingPrinters(false);
     }
@@ -355,7 +367,7 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
         setConnectionState(
           loaded.windowsPrinterName.trim() ? "windows-ready" : "disconnected"
         );
-        void refreshWindowsPrinters();
+        void refreshWindowsPrinters(true);
       } else if (loaded.transport === "lan") {
         setConnectionState("lan-ready");
       } else {
@@ -515,14 +527,24 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
             }
             const baseUrl = current.windowsBridgeUrl.trim().replace(/\/+$/, "");
             const endpoint = baseUrl ? `${baseUrl}/print` : "/api/print-windows";
-            const response = await fetch(endpoint, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                printerName,
-                rawBytes: Array.from(payload),
-              }),
-            });
+            let response: Response;
+            try {
+              response = await fetch(endpoint, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  printerName,
+                  rawBytes: Array.from(payload),
+                }),
+              });
+            } catch (fetchErr) {
+              if (baseUrl) {
+                throw new Error(
+                  `Cannot reach local Windows Print Bridge at ${baseUrl}. Make sure pos-print-bridge.bat is running on this Windows PC.`
+                );
+              }
+              throw fetchErr;
+            }
             const result = (await response.json()) as {
               bytesSent?: number;
               printerName?: string;
