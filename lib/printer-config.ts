@@ -1,6 +1,6 @@
 import type { CutMode, PaperWidth, PrinterLanguage } from "@/lib/escpos";
 
-export type TransportMode = "serial" | "usb" | "lan";
+export type TransportMode = "windows" | "serial" | "usb" | "lan";
 export type UsbMode = "auto" | "generic";
 export type PrinterPresetId =
   | "star-bsc10"
@@ -25,6 +25,8 @@ export interface StationPrinterConfig {
   stationName: string;
   presetId: PrinterPresetId;
   transport: TransportMode;
+  windowsPrinterName: string;
+  windowsBridgeUrl: string;
   baudRate: number;
   usbMode: UsbMode;
   lanIp: string;
@@ -110,7 +112,9 @@ export const PRINTER_PRESETS: PrinterPreset[] = [
 export const DEFAULT_STATION_CONFIG: StationPrinterConfig = {
   stationName: "Counter 1",
   presetId: "star-bsc10",
-  transport: "serial",
+  transport: "windows",
+  windowsPrinterName: "",
+  windowsBridgeUrl: "",
   baudRate: 9600,
   usbMode: "auto",
   lanIp: "192.168.1.100",

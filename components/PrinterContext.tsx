@@ -43,7 +43,8 @@ export type ConnectionState =
   | "disconnected"
   | "connecting"
   | "connected"
-  | "lan-ready";
+  | "lan-ready"
+  | "windows-ready";
 
 export interface PrinterNotice {
   type: "idle" | "success" | "error" | "info";
@@ -54,11 +55,14 @@ interface PrinterContextValue {
   config: StationPrinterConfig;
   hydrated: boolean;
   connectionState: ConnectionState;
+  windowsPrinters: string[];
+  loadingPrinters: boolean;
   isBusy: boolean;
   notice: PrinterNotice;
   clearNotice: () => void;
   updateConfig: (patch: Partial<StationPrinterConfig>) => void;
   applyPreset: (presetId: Exclude<PrinterPresetId, "custom">) => void;
+  refreshWindowsPrinters: () => Promise<void>;
   connectPrinter: () => Promise<void>;
   reconnectPrinter: () => Promise<boolean>;
   forgetPairing: () => void;
@@ -79,6 +83,8 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [connectionState, setConnectionState] =
     useState<ConnectionState>("disconnected");
+  const [windowsPrinters, setWindowsPrinters] = useState<string[]>([]);
+  const [loadingPrinters, setLoadingPrinters] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [notice, setNotice] = useState<PrinterNotice>({
     type: "idle",
@@ -109,7 +115,11 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
         ...patch,
       };
       persistConfig(next);
-      if (next.transport === "lan") {
+      if (next.transport === "windows") {
+        setConnectionState(
+          next.windowsPrinterName.trim() ? "windows-ready" : "disconnected"
+        );
+      } else if (next.transport === "lan") {
         setConnectionState("lan-ready");
       } else if (next.transport === "serial") {
         setConnectionState(
@@ -236,8 +246,40 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
       return printer;
     }, [persistConfig]);
 
+  const refreshWindowsPrinters = useCallback(async () => {
+    setLoadingPrinters(true);
+    try {
+      const baseUrl = configRef.current.windowsBridgeUrl.trim().replace(/\/+$/, "");
+      const endpoint = baseUrl ? `${baseUrl}/printers` : "/api/print-windows";
+      const response = await fetch(endpoint);
+      const data = (await response.json()) as {
+        printers?: string[];
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(data.error || "Could not list Windows printers.");
+      }
+      setWindowsPrinters(Array.isArray(data.printers) ? data.printers : []);
+    } catch (err) {
+      setWindowsPrinters([]);
+      setNotice({
+        type: "error",
+        message:
+          err instanceof Error ? err.message : "Failed to load Windows printers.",
+      });
+    } finally {
+      setLoadingPrinters(false);
+    }
+  }, []);
+
   const reconnectPrinter = useCallback(async (): Promise<boolean> => {
     const current = configRef.current;
+
+    if (current.transport === "windows") {
+      const ready = Boolean(current.windowsPrinterName.trim());
+      setConnectionState(ready ? "windows-ready" : "disconnected");
+      return ready;
+    }
 
     if (current.transport === "lan") {
       setConnectionState("lan-ready");
@@ -309,7 +351,12 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
       setConfig(loaded);
       setHydrated(true);
 
-      if (loaded.transport === "lan") {
+      if (loaded.transport === "windows") {
+        setConnectionState(
+          loaded.windowsPrinterName.trim() ? "windows-ready" : "disconnected"
+        );
+        void refreshWindowsPrinters();
+      } else if (loaded.transport === "lan") {
         setConnectionState("lan-ready");
       } else {
         await reconnectPrinter();
@@ -358,13 +405,21 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
       nav?.usb?.removeEventListener("connect", handleUsbPlug);
       nav?.usb?.removeEventListener("disconnect", handleUsbUnplug);
     };
-  }, [reconnectPrinter]);
+  }, [reconnectPrinter, refreshWindowsPrinters]);
 
   const connectPrinter = useCallback(async () => {
     const current = configRef.current;
     setNotice({ type: "idle", message: "" });
 
     try {
+      if (current.transport === "windows") {
+        await refreshWindowsPrinters();
+        setConnectionState(
+          current.windowsPrinterName.trim() ? "windows-ready" : "disconnected"
+        );
+        return;
+      }
+
       if (current.transport === "lan") {
         setConnectionState("lan-ready");
         setNotice({
@@ -424,7 +479,7 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
           err instanceof Error ? err.message : "Failed to connect printer.",
       });
     }
-  }, [ensureSerialInstance, ensureUsbInstance, persistConfig]);
+  }, [ensureSerialInstance, ensureUsbInstance, persistConfig, refreshWindowsPrinters]);
 
   const forgetPairing = useCallback(() => {
     const current = configRef.current;
@@ -450,6 +505,38 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
         setIsBusy(true);
         try {
           const current = configRef.current;
+
+          if (current.transport === "windows") {
+            const printerName = current.windowsPrinterName.trim();
+            if (!printerName) {
+              throw new Error(
+                "Select a Windows printer in Printer Setup first (e.g. Star BSC10 (Copy 1))."
+              );
+            }
+            const baseUrl = current.windowsBridgeUrl.trim().replace(/\/+$/, "");
+            const endpoint = baseUrl ? `${baseUrl}/print` : "/api/print-windows";
+            const response = await fetch(endpoint, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                printerName,
+                rawBytes: Array.from(payload),
+              }),
+            });
+            const result = (await response.json()) as {
+              bytesSent?: number;
+              printerName?: string;
+              error?: string;
+            };
+            if (!response.ok) {
+              throw new Error(result.error || "Windows Spooler print failed.");
+            }
+            setNotice({
+              type: "success",
+              message: `${label}: sent ${result.bytesSent} RAW bytes to "${result.printerName}".`,
+            });
+            return;
+          }
 
           if (current.transport === "lan") {
             const response = await fetch("/api/print-lan", {
@@ -592,11 +679,14 @@ export function PrinterProvider({ children }: { children: ReactNode }) {
         config,
         hydrated,
         connectionState,
+        windowsPrinters,
+        loadingPrinters,
         isBusy,
         notice,
         clearNotice,
         updateConfig,
         applyPreset,
+        refreshWindowsPrinters,
         connectPrinter,
         reconnectPrinter,
         forgetPairing,

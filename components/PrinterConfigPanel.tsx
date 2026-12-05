@@ -15,9 +15,12 @@ export default function PrinterConfigPanel() {
     config,
     hydrated,
     connectionState,
+    windowsPrinters,
+    loadingPrinters,
     isBusy,
     updateConfig,
     applyPreset,
+    refreshWindowsPrinters,
     connectPrinter,
     reconnectPrinter,
     forgetPairing,
@@ -28,21 +31,27 @@ export default function PrinterConfigPanel() {
 
   const [expanded, setExpanded] = useState(false);
 
-  const badgeStyle =
-    connectionState === "connected" || connectionState === "lan-ready"
-      ? "bg-emerald-100 text-emerald-800 border-emerald-200"
-      : connectionState === "connecting"
-        ? "bg-amber-100 text-amber-800 border-amber-200"
-        : "bg-zinc-100 text-zinc-700 border-zinc-300";
+  const isReady =
+    connectionState === "connected" ||
+    connectionState === "lan-ready" ||
+    connectionState === "windows-ready";
+
+  const badgeStyle = isReady
+    ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+    : connectionState === "connecting"
+      ? "bg-amber-100 text-amber-800 border-amber-200"
+      : "bg-zinc-100 text-zinc-700 border-zinc-300";
 
   const badgeText =
     connectionState === "connected"
       ? "Connected"
-      : connectionState === "lan-ready"
-        ? `LAN (${config.lanIp}:${config.lanPort})`
-        : connectionState === "connecting"
-          ? "Reconnecting..."
-          : "Not Connected";
+      : connectionState === "windows-ready"
+        ? `Windows (${config.windowsPrinterName})`
+        : connectionState === "lan-ready"
+          ? `LAN (${config.lanIp}:${config.lanPort})`
+          : connectionState === "connecting"
+            ? "Reconnecting..."
+            : "Not Connected";
 
   const hasSavedPairing =
     (config.transport === "serial" && Boolean(config.pairedSerial)) ||
@@ -58,8 +67,7 @@ export default function PrinterConfigPanel() {
           >
             <span
               className={`h-2 w-2 rounded-full ${
-                connectionState === "connected" ||
-                connectionState === "lan-ready"
+                isReady
                   ? "bg-emerald-500"
                   : connectionState === "connecting"
                     ? "bg-amber-500 animate-pulse"
@@ -83,15 +91,29 @@ export default function PrinterConfigPanel() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {connectionState === "disconnected" && config.transport !== "lan" && (
-            <button
-              type="button"
-              onClick={() => void connectPrinter()}
-              className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
-            >
-              Connect Printer
-            </button>
-          )}
+          {connectionState === "disconnected" &&
+            (config.transport === "serial" || config.transport === "usb") && (
+              <button
+                type="button"
+                onClick={() => void connectPrinter()}
+                className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+              >
+                Connect Printer
+              </button>
+            )}
+          {connectionState === "disconnected" &&
+            config.transport === "windows" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setExpanded(true);
+                  void refreshWindowsPrinters();
+                }}
+                className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+              >
+                Select Windows Printer
+              </button>
+            )}
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
@@ -180,20 +202,25 @@ export default function PrinterConfigPanel() {
                 <span className="text-xs font-semibold uppercase tracking-wide text-zinc-600">
                   Connection Transport
                 </span>
-                <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-1">
+                <div className="inline-flex flex-wrap rounded-lg border border-zinc-200 bg-zinc-50 p-1">
                   {(
                     [
-                      { id: "serial", label: "Web Serial (COM / RS-232)" },
-                      { id: "usb", label: "WebUSB (Direct USB)" },
-                      { id: "lan", label: "LAN IP (Port 9100)" },
+                      { id: "windows", label: "Windows Spooler (RAW)" },
+                      { id: "serial", label: "Web Serial" },
+                      { id: "usb", label: "WebUSB" },
+                      { id: "lan", label: "LAN IP (9100)" },
                     ] as const
                   ).map((item) => (
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() =>
-                        updateConfig({ transport: item.id as TransportMode })
-                      }
+                      onClick={() => {
+                        const mode = item.id as TransportMode;
+                        updateConfig({ transport: mode });
+                        if (mode === "windows" && windowsPrinters.length === 0) {
+                          void refreshWindowsPrinters();
+                        }
+                      }}
                       className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
                         config.transport === item.id
                           ? "bg-zinc-900 text-white"
@@ -205,6 +232,87 @@ export default function PrinterConfigPanel() {
                   ))}
                 </div>
               </div>
+
+              {config.transport === "windows" && (
+                <div className="space-y-3 pt-1">
+                  <p className="text-xs text-zinc-600">
+                    Prints RAW ESC/POS / StarLine bytes straight through the
+                    Windows Print Spooler (<code>winspool.drv</code>). Works
+                    side-by-side with QZ Tray with zero USB driver changes.
+                  </p>
+
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="min-w-[220px] flex-1 text-xs">
+                      <span className="font-medium text-zinc-700">
+                        Installed Windows Printer
+                      </span>
+                      <select
+                        value={
+                          windowsPrinters.includes(config.windowsPrinterName)
+                            ? config.windowsPrinterName
+                            : ""
+                        }
+                        onChange={(e) =>
+                          updateConfig({ windowsPrinterName: e.target.value })
+                        }
+                        className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-sm"
+                      >
+                        <option value="">
+                          {loadingPrinters
+                            ? "Scanning Windows printers..."
+                            : "-- Select a Windows printer --"}
+                        </option>
+                        {windowsPrinters.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={loadingPrinters}
+                      onClick={() => void refreshWindowsPrinters()}
+                      className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+                    >
+                      {loadingPrinters ? "Scanning..." : "Refresh Printers"}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="text-xs">
+                      <span className="font-medium text-zinc-700">
+                        Exact Printer Name (or enter manually)
+                      </span>
+                      <input
+                        type="text"
+                        value={config.windowsPrinterName}
+                        onChange={(e) =>
+                          updateConfig({ windowsPrinterName: e.target.value })
+                        }
+                        placeholder="e.g. Star BSC10 (Copy 1)"
+                        className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-1.5 text-sm"
+                      />
+                    </label>
+
+                    <label className="text-xs">
+                      <span className="font-medium text-zinc-700">
+                        Local Bridge URL (blank = local Next.js)
+                      </span>
+                      <input
+                        type="text"
+                        value={config.windowsBridgeUrl}
+                        onChange={(e) =>
+                          updateConfig({ windowsBridgeUrl: e.target.value })
+                        }
+                        placeholder="http://127.0.0.1:4899 (for cloud apps)"
+                        className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-1.5 text-sm"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
 
               {config.transport === "serial" && (
                 <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -284,7 +392,7 @@ export default function PrinterConfigPanel() {
                 </div>
               )}
 
-              {config.transport !== "lan" && (
+              {(config.transport === "serial" || config.transport === "usb") && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
